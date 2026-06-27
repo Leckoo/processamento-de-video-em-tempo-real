@@ -1,0 +1,4 @@
+*.o
+video_processor
+output.mp4
+
