@@ -204,6 +204,7 @@ int run_coordinator(int argc, char **argv, int world_size) {
     std::printf("[coordenador] entrada=%s saida=%s filtro=%s fps=%.2f tamanho=%dx%d\n",
                 input_path.c_str(), output_path.c_str(), filter_name(filter), fps, width, height);
 
+    double start_time = MPI_Wtime();
     int next_frame_id = 0;
     int next_frame_to_write = 0;
     int active_tasks = 0;
@@ -270,8 +271,13 @@ int run_coordinator(int argc, char **argv, int world_size) {
         cv::destroyAllWindows();
     }
 
+    double elapsed_time = MPI_Wtime() - start_time;
+    double processing_fps = elapsed_time > 0.0 ? next_frame_to_write / elapsed_time : 0.0;
+
     std::printf("[coordenador] processamento concluido: %d frames gravados em %s\n",
                 next_frame_to_write, output_path.c_str());
-
+    std::printf("[coordenador] tempo total: %.2f segundos\n", elapsed_time);
+    std::printf("[coordenador] fps de processamento: %.2f frames/s\n", processing_fps);
+    std::printf("[coordenador] workers utilizados: %d\n", world_size - 1);
     return 0;
 }
