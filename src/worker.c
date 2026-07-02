@@ -8,6 +8,7 @@
 
 #include "coordinator.h"
 
+// Garante que um valor calculado fique dentro do intervalo válido de um pixel: 0 a 255.
 static unsigned char clamp_to_byte(int value) {
     if (value < 0) {
         return 0;
@@ -18,10 +19,12 @@ static unsigned char clamp_to_byte(int value) {
     return (unsigned char)value;
 }
 
+// Calcula a posição de um pixel específico dentro do vetor linear da imagem.
 static int pixel_index(int row, int col, int channel, int cols, int channels) {
     return ((row * cols) + col) * channels + channel;
 }
 
+// Copia as bordas da imagem original para a imagem de saída.
 static void copy_border(const unsigned char *src,
                         unsigned char *dst,
                         int rows,
@@ -54,6 +57,7 @@ static void copy_border(const unsigned char *src,
     }
 }
 
+// Aplica uma convolução 3x3 genérica, usada por filtros como gaussian, sharpen e emboss.
 static void apply_3x3_kernel(const unsigned char *src,
                              unsigned char *dst,
                              int rows,
@@ -70,6 +74,7 @@ static void apply_3x3_kernel(const unsigned char *src,
         return;
     }
 
+    // Paraleliza o processamento das linhas internas do frame com OpenMP.
     #pragma omp parallel for schedule(static)
     for (row = 1; row < rows - 1; ++row) {
         int col;
@@ -98,6 +103,7 @@ static void apply_3x3_kernel(const unsigned char *src,
     copy_border(src, dst, rows, cols, channels);
 }
 
+// Aplica o filtro Gaussian, suavizando a imagem por meio de um kernel de desfoque.
 static void apply_gaussian(const unsigned char *src,
                            unsigned char *dst,
                            int rows,
@@ -112,6 +118,7 @@ static void apply_gaussian(const unsigned char *src,
     apply_3x3_kernel(src, dst, rows, cols, channels, kernel, 16, 0, bytes);
 }
 
+// Aplica o filtro Sharpen, aumentando o contraste entre pixels vizinhos para realçar detalhes.
 static void apply_sharpen(const unsigned char *src,
                           unsigned char *dst,
                           int rows,
@@ -126,6 +133,7 @@ static void apply_sharpen(const unsigned char *src,
     apply_3x3_kernel(src, dst, rows, cols, channels, kernel, 1, 0, bytes);
 }
 
+// Aplica o filtro Emboss, criando um efeito de relevo na imagem.
 static void apply_emboss(const unsigned char *src,
                          unsigned char *dst,
                          int rows,
@@ -140,6 +148,7 @@ static void apply_emboss(const unsigned char *src,
     apply_3x3_kernel(src, dst, rows, cols, channels, kernel, 1, 128, bytes);
 }
 
+// Aplica o filtro Sobel para detectar e destacar bordas usando gradientes horizontal e vertical.
 static void apply_sobel(const unsigned char *src,
                         unsigned char *dst,
                         int rows,
@@ -163,6 +172,7 @@ static void apply_sobel(const unsigned char *src,
         return;
     }
 
+    // Paraleliza o cálculo das bordas nas linhas internas da imagem.
     #pragma omp parallel for schedule(static)
     for (row = 1; row < rows - 1; ++row) {
         int col;
@@ -200,6 +210,7 @@ static void apply_sobel(const unsigned char *src,
     copy_border(src, dst, rows, cols, channels);
 }
 
+// Seleciona e aplica o filtro solicitado ao frame recebido pelo worker.
 static void apply_filter(unsigned char *frame,
                          int rows,
                          int cols,
@@ -235,6 +246,7 @@ static void apply_filter(unsigned char *frame,
     free(output);
 }
 
+// Executa o loop principal do worker: recebe frames do coordenador, processa e devolve o resultado.
 void run_worker(int rank) {
     printf("[worker %d] iniciado\n", rank);
 
@@ -250,6 +262,7 @@ void run_worker(int rank) {
         int max_threads;
         unsigned char *frame;
 
+        // Recebe os metadados enviados pelo coordenador.
         MPI_Recv(meta, META_COUNT, MPI_INT, 0, MPI_ANY_TAG, MPI_COMM_WORLD, &status);
 
         if (status.MPI_TAG == TAG_STOP) {
@@ -279,6 +292,7 @@ void run_worker(int rank) {
 
         apply_filter(frame, rows, cols, channels, filter, bytes);
 
+        // Envia de volta ao coordenador os metadados e o frame já processado.
         MPI_Send(meta, META_COUNT, MPI_INT, 0, TAG_RESULT_META, MPI_COMM_WORLD);
         MPI_Send(frame, bytes, MPI_UNSIGNED_CHAR, 0, TAG_RESULT_DATA, MPI_COMM_WORLD);
 
