@@ -11,6 +11,7 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 
+// Verifica se o usuário informou a opção "--display" para exibir o vídeo durante o processamento.
 static bool has_display_flag(int argc, char **argv) {
     for (int i = 4; i < argc; ++i) {
         if (std::strcmp(argv[i], "--display") == 0) {
@@ -20,6 +21,7 @@ static bool has_display_flag(int argc, char **argv) {
     return false;
 }
 
+// Converte o nome do filtro recebido por argumento para a constante usada internamente.
 int parse_filter(const char *name) {
     if (name == nullptr) {
         return -1;
@@ -39,6 +41,7 @@ int parse_filter(const char *name) {
     return -1;
 }
 
+// Retorna o nome textual de um filtro a partir da sua constante numérica.
 const char *filter_name(int filter) {
     switch (filter) {
         case FILTER_GAUSSIAN:
@@ -54,6 +57,7 @@ const char *filter_name(int filter) {
     }
 }
 
+// Exibe no terminal o formato correto de execução do programa.
 static void print_usage(const char *program) {
     std::fprintf(stderr,
                  "Uso: mpirun -np 4 %s <entrada.mp4|avi> <saida.mp4|avi> <filtro> [--display]\n"
@@ -61,12 +65,14 @@ static void print_usage(const char *program) {
                  program);
 }
 
+// Envia uma mensagem de parada para um worker quando não há mais frames ou ocorre erro.
 static void stop_worker(int worker) {
     int meta[META_COUNT] = {0};
     MPI_Send(meta, META_COUNT, MPI_INT, worker, TAG_STOP, MPI_COMM_WORLD);
     std::printf("[coordenador] sinal de parada enviado ao worker %d\n", worker);
 }
 
+// Lê o próximo frame do vídeo, prepara seus metadados e envia para um worker processar.
 static bool send_next_frame(cv::VideoCapture &capture,
                             int worker,
                             int &next_frame_id,
@@ -82,6 +88,7 @@ static bool send_next_frame(cv::VideoCapture &capture,
         return false;
     }
 
+    // Garante que o frame esteja em BGR com 3 canais, formato esperado pelo processamento.
     if (frame.channels() != 3) {
         cv::Mat converted;
         if (frame.channels() == 1) {
@@ -92,11 +99,14 @@ static bool send_next_frame(cv::VideoCapture &capture,
         frame = converted;
     }
 
+    // Garante memória contínua para que os bytes do frame possam ser enviados via MPI.
     if (!frame.isContinuous()) {
         frame = frame.clone();
     }
 
     int bytes = static_cast<int>(frame.total() * frame.elemSize());
+
+    // Metadados necessários para o worker reconstruir e processar o frame.
     int meta[META_COUNT] = {
         next_frame_id,
         frame.rows,
@@ -116,6 +126,7 @@ static bool send_next_frame(cv::VideoCapture &capture,
     return true;
 }
 
+// Escolhe o codec usado para gravar o vídeo de saída.
 static int choose_fourcc(const std::string &output_path, double input_fourcc) {
     if (input_fourcc > 0.0) {
         return static_cast<int>(input_fourcc);
@@ -130,6 +141,7 @@ static int choose_fourcc(const std::string &output_path, double input_fourcc) {
     return cv::VideoWriter::fourcc('m', 'p', '4', 'v');
 }
 
+// Executa o coordenador, responsável por distribuir frames aos workers e montar o vídeo final.
 int run_coordinator(int argc, char **argv, int world_size) {
     if (argc < 4) {
         print_usage(argv[0]);
@@ -195,8 +207,11 @@ int run_coordinator(int argc, char **argv, int world_size) {
     int next_frame_id = 0;
     int next_frame_to_write = 0;
     int active_tasks = 0;
+
+    // Guarda frames que chegam fora de ordem até que possam ser gravados corretamente.
     std::map<int, cv::Mat> pending_frames;
 
+    // Envia um frame inicial para cada worker, iniciando o processamento paralelo.
     for (int worker = 1; worker < world_size; ++worker) {
         if (send_next_frame(capture, worker, next_frame_id, filter)) {
             ++active_tasks;
@@ -206,6 +221,8 @@ int run_coordinator(int argc, char **argv, int world_size) {
     while (active_tasks > 0) {
         int meta[META_COUNT] = {0};
         MPI_Status status;
+
+        // Recebe o resultado de qualquer worker que terminar primeiro.
         MPI_Recv(meta, META_COUNT, MPI_INT, MPI_ANY_SOURCE, TAG_RESULT_META, MPI_COMM_WORLD, &status);
 
         int worker = status.MPI_SOURCE;
@@ -224,19 +241,23 @@ int run_coordinator(int argc, char **argv, int world_size) {
 
         std::printf("[coordenador] frame %d recebido do worker %d\n", frame_id, worker);
 
+        // Grava os frames na ordem original, mesmo que os workers terminem fora de sequência.
         while (pending_frames.count(next_frame_to_write) > 0) {
             cv::Mat ready = pending_frames[next_frame_to_write];
             writer.write(ready);
+
             if (display) {
                 cv::imshow("Video processado", ready);
                 if (cv::waitKey(1) == 27) {
                     display = false;
                 }
             }
+
             pending_frames.erase(next_frame_to_write);
             ++next_frame_to_write;
         }
 
+        // Depois que um worker termina, ele recebe outro frame para continuar trabalhando.
         if (send_next_frame(capture, worker, next_frame_id, filter)) {
             ++active_tasks;
         }
@@ -244,11 +265,13 @@ int run_coordinator(int argc, char **argv, int world_size) {
 
     writer.release();
     capture.release();
+
     if (display) {
         cv::destroyAllWindows();
     }
 
     std::printf("[coordenador] processamento concluido: %d frames gravados em %s\n",
                 next_frame_to_write, output_path.c_str());
+
     return 0;
 }
